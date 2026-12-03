@@ -1,5 +1,7 @@
 # Functional requirements
 
+> Historical specification. Its two-verdict schema and mixed output describe the earlier baseline. The proposed question command and function are unimplemented. See the [README](../README.md) for current behavior.
+
 ## Input and execution
 
 The proposed Python entry point is `groundcheck.evaluate(reference: str, answer: str) -> dict`. The CLI exposes the same result through either invocation below.

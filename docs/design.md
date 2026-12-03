@@ -1,5 +1,7 @@
 # Technical design
 
+> Historical design. Dictionary lookup and the two-verdict failure examples describe the earlier baseline. The current checker compares sentences with lexical rules. Question retrieval is a proposal. See the [README](../README.md) for current behavior.
+
 ## Evaluation path
 
 The CLI reads and validates files, passes their text to the pure evaluation function, and serializes its result. The function segments both texts using the same boundaries. It keeps the original wording alongside each comparison string so the reviewer can find the evidence in the source.

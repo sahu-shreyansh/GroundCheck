@@ -1,5 +1,7 @@
 # Product requirements
 
+> Historical product brief. The shipped checker includes narrow contradiction detection. Free-form question answering and omission detection remain proposals. See the [README](../README.md) for current behavior.
+
 A customer asks how long a parcel will be held. The assistant quotes the correct deadline, then offers a free extension. A single verdict on the answer hides which sentence the reviewer needs to fix. GroundCheck should let the reviewer keep the documented deadline and identify the extension for follow-up.
 
 ## Users and workflow

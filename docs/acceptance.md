@@ -1,5 +1,7 @@
 # Acceptance tests and delivery
 
+> Historical acceptance plan. The fixture texts and expected verdicts below belong to the earlier baseline. The question-mode table is proposed work. The executable fixture expectations are in [the tests](../tests/test_checker.py). See the [README](../README.md) for current behavior.
+
 ## Three original fixtures
 
 Use the same reference for all three so the reviewer can see how changing the reply changes the result.
