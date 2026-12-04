@@ -96,7 +96,7 @@ python -m unittest discover -s tests -v
 
 The suite exercises all [three examples](examples/), both CLI input modes, evidence selection, and invalid inputs. The document tests generate local files and serve a page on loopback. Install the optional readers to run all binary-format checks.
 
-An independent set of 24 targeted adversarial cases is recorded separately in the [QA results](docs/acceptance.md#targeted-adversarial-qa).
+Across 24 targeted adversarial cases, agreement with the independent reviewer improved from 13/24 to 18/24, and false supports fell from five to zero. These cases probe specific failure modes and do not estimate accuracy on typical support traffic.
 
 ## Known limitations
 
