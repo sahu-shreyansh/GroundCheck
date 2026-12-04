@@ -1,6 +1,6 @@
 # GroundCheck
 
-GroundCheck checks a draft customer-support reply against a short English policy. It returns one verdict per answer sentence and quotes the policy when it finds evidence. It runs offline with Python 3.11+ and the standard library.
+GroundCheck checks a draft customer-support reply against a short English policy. It returns one verdict per answer sentence and quotes the policy when it finds evidence. Use Python 3.11+. Local references work offline. The original examples and plain-text checker use the standard library.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ The overall result is `partially_grounded`. The policy supports the five-day par
 
 ## Check your own answer
 
-Save the policy as `policy.txt` and the reply as `answer.txt`, both in UTF-8. Run the CLI against those files from the repository root.
+Save the reply as UTF-8 text. Pass the policy file or a quoted HTTP(S) URL to `--reference`. For two UTF-8 text files, run this from the repository root.
 
 ```sh
 python -m groundcheck --reference policy.txt --answer answer.txt
@@ -37,6 +37,42 @@ from groundcheck import evaluate
 report = evaluate("Members pay 2.50 credits.", "Members pay 25 credits.")
 print(report["claims"][0]["verdict"])  # contradicted
 ```
+
+## Reference documents
+
+| Source | Text used as evidence |
+| --- | --- |
+| UTF-8 text | Original policy text. Existing JSON cases still contain inline reference and answer strings. |
+| PDF (`.pdf`) | Selectable text, in page order. Scanned pages need OCR before import. In a mixed PDF, only pages with extractable text contribute evidence. Export password-protected PDFs as unlocked copies. |
+| Word (`.docx`) | Body paragraphs and table rows, in document order. |
+| CSV (`.csv`) or Excel (`.xlsx`) | For multi-column data, use a header row. Labels are paired with values by column position on each following row. Empty cells keep their positions. A single policy column is read as prose. CSV uses UTF-8 and comma delimiters. Excel reads visible worksheets and saved formula results. |
+| Website URL | Text from a static HTML page, including headings and paragraphs. HTTP(S) links to supported document types also work. The reader skips scripts, styles, the document head, and marked navigation regions. |
+
+For PDF, Word, and Excel, install the optional document readers once. CSV and website text use the standard library.
+
+```sh
+python -m pip install -r requirements-documents.txt
+```
+
+Replace the example paths and URL with your policy source.
+
+```sh
+python -m groundcheck --reference "return policy.pdf" --answer answer.txt
+python -m groundcheck --reference membership.docx --answer answer.txt
+python -m groundcheck --reference rules.csv --answer answer.txt
+python -m groundcheck --reference rules.xlsx --answer answer.txt
+python -m groundcheck --reference "https://www.python.org/privacy/" --answer answer.txt
+```
+
+In Python, pass the extracted text to the same checker.
+
+```python
+from groundcheck import evaluate, load_reference
+
+report = evaluate(load_reference("membership.docx"), "Pickup is free.")
+```
+
+Use modern Office files, or export legacy `.doc` and `.xls` files first. Each input file or HTTP response is limited to 20 MiB. Office archives may contain up to 64 MiB of expanded entries. PDF, Office and CSV extraction also caps the assembled text at 20,971,520 characters. Web references use a direct connection to a public network address, a 15-second socket timeout, and up to five redirects. Each redirect destination is checked before connecting. Embedded credentials and HTTPS-to-HTTP redirects are rejected. Networks that require a proxy can use a saved local copy. DNS resolution and the complete download can take longer than one socket timeout. Pages that render the policy with JavaScript require an HTML or document export containing the policy text.
 
 ## How verdicts work
 
@@ -56,12 +92,12 @@ Results preserve answer order. Support and contradiction quote the first qualify
 python -m unittest discover -s tests -v
 ```
 
-The suite exercises all [three examples](examples/), both CLI input modes, evidence selection, and invalid inputs.
+The suite exercises all [three examples](examples/), both CLI input modes, evidence selection, and invalid inputs. The document tests generate local files and serve a page on loopback. Install the optional readers to run all binary-format checks.
 
 ## Known limitations
 
 - A dropped modifier can broaden a claim. "Damaged parcels qualify" can incorrectly support "Parcels qualify." Some changes in who performs an action can also slip through.
-- Evidence comes from one sentence. A condition in a heading or preceding sentence can be missed. A sentence containing two promises gets one verdict.
+- Document readers supply extracted text. PDF layout, spreadsheet column headings, and membership restrictions in preceding paragraphs can affect meaning. Use a single column of complete policy sentences when exact wording matters. Column labels preserve structure but the checker does not interpret a table as a set of eligibility rules. Evidence comes from one sentence. A condition in a heading or preceding sentence can be missed. A sentence containing two promises gets one verdict.
 - Valid paraphrases, unit conversions, and indirectly expressed conflicts can escape the rules. Facts omitted from the answer are outside the checker's scope.
 
 **What I would improve next.** I would make the checker abstain when a claim drops a modifier that narrows eligibility, starting with the damaged-parcels example above.
