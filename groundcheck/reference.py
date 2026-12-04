@@ -16,6 +16,7 @@ from zipfile import ZipFile
 class _PageText(HTMLParser):
     blocks = set("p div section article main h1 h2 h3 h4 h5 h6 li tr ul ol blockquote br".split())
     excluded = {"head", "script", "style", "template", "noscript", "nav"}
+    void = set("area base br col embed hr img input link meta param source track wbr".split())
 
     def __init__(self):
         super().__init__()
@@ -30,9 +31,12 @@ class _PageText(HTMLParser):
         self.parts.clear()
 
     def handle_starttag(self, tag, attrs):
-        navigation = (dict(attrs).get("role") or "").lower() == "navigation"
-        if tag in self.excluded or navigation or tag in self.ignored:
-            self.ignored.append(tag)
+        attributes = dict(attrs)
+        navigation = (attributes.get("role") or "").lower() == "navigation"
+        if tag in self.excluded or navigation or "hidden" in attributes or tag in self.ignored:
+            if tag not in self.void:
+                self.ignored.append(tag)
+            return
         if not self.ignored and tag in self.blocks:
             self.flush()
         if not self.ignored and tag in {"th", "td"}:
@@ -71,7 +75,8 @@ def _table_rows(rows):
             for i, value in enumerate(values):
                 if value:
                     label = headers[i] if i < len(headers) and headers[i] else f"Column {i + 1}"
-                    fields.append(f"{label}: {value}")
+                    # Embedded line breaks belong to the field, not a new row.
+                    fields.append(f"{' '.join(label.split())}: {' '.join(value.split())}")
             yield " | ".join(fields)
         else:
             yield _row_text(values)

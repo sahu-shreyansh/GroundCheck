@@ -172,6 +172,47 @@ class GroundingTests(unittest.TestCase):
         self.assertIn(message, run.stderr)
         self.assertNotIn("Traceback", run.stderr)
 
+    def test_missing_modifier_and_directional_roles(self):
+        cases = [
+            ("Damaged parcels qualify.", "Parcels qualify."),
+            ("Sealed containers qualify.", "Containers qualify."),
+            ("Customers receive refunds from sellers.", "Sellers receive refunds from customers."),
+            ("Transfers go from savings to checking.", "Transfers go from checking to savings."),
+            ("Invoices go to vendors.", "Invoices go from vendors."),
+        ]
+        for policy, answer in cases:
+            with self.subTest(policy=policy, answer=answer):
+                item, = evaluate(policy, answer)["claims"]
+                self.assertEqual(("unsupported", None), (item["verdict"], item["evidence"]))
+                exact, = evaluate(policy, policy)["claims"]
+                self.assertEqual(("supported", policy), (exact["verdict"], exact["evidence"]))
+
+    def test_restriction_introduces_following_statements(self):
+        policy = ("Parking is available. The following benefits apply only to Gold members. "
+                  "Pickup is free.\n\nRepairs are free.")
+        claims = evaluate(policy, "Parking is available. Pickup is free. Repairs are free.")["claims"]
+        self.assertEqual([("supported", "Parking is available."), ("unsupported", None),
+                          ("unsupported", None)], [(c["verdict"], c["evidence"]) for c in claims])
+        self.assertIn("restriction", claims[-1]["reason"])
+        ordinary = evaluate("Only staff may enter. Parking is available.", "Parking is available.")
+        self.assertEqual("supported", ordinary["claims"][0]["verdict"])
+
+    def test_free_and_positive_price_for_same_subject(self):
+        for free, fee in [("Pickup is free.", "Pickup costs 10 credits."),
+                          ("Repairs are free.", "Repairs cost $2.50.")]:
+            for policy in (f"{free} {fee}", f"{fee} {free}"):
+                for claim in (fee, free):
+                    with self.subTest(policy=policy, claim=claim):
+                        item, = evaluate(policy, claim)["claims"]
+                        self.assertEqual(("unsupported", None), (item["verdict"], item["evidence"]))
+                        self.assertIn("both support", item["reason"])
+            item, = evaluate(fee, free)["claims"]
+            self.assertEqual(("contradicted", fee), (item["verdict"], item["evidence"]))
+        for other in ("Delivery costs 10 credits.", "Pickup costs 0 credits.",
+                      "Pickup costs 10 credits for guests.", "Pickup costs up to 10 credits."):
+            item, = evaluate("Pickup is free. " + other, "Pickup is free.")["claims"]
+            self.assertEqual(("supported", "Pickup is free."), (item["verdict"], item["evidence"]))
+
     def test_blank_input(self):
         with self.assertRaises(ValueError):
             evaluate("Policy text.", "   ")

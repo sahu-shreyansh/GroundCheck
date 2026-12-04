@@ -208,6 +208,32 @@ class ReferenceTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
+    def test_table_claim_cannot_discard_row_scope(self):
+        path = self.folder / "rules.csv"
+        path.write_text("Membership,Pickup fee\nGold,Free\nSilver,10 credits", encoding="utf-8")
+        policy = load_reference(path)
+        item, = evaluate(policy, "Pickup fee is free.")["claims"]
+        self.assertEqual(("unsupported", None), (item["verdict"], item["evidence"]))
+        row = "Membership: Gold | Pickup fee: Free"
+        item, = evaluate(policy, row)["claims"]
+        self.assertEqual(("supported", row), (item["verdict"], item["evidence"]))
+
+        path.write_text('Plan,Benefit\nStaff,"Shipping is free.\n\nPickup is free."', encoding="utf-8")
+        item, = evaluate(load_reference(path), "Pickup is free.")["claims"]
+        self.assertEqual(("unsupported", None), (item["verdict"], item["evidence"]))
+
+    def test_hidden_subtree_never_becomes_evidence(self):
+        path = self.folder / "policy.html"
+        path.write_text("<p>Parking is free.</p><div hidden><div>Pickup is free.</div>"
+                        "<p hidden='false'>Repairs are free.</p></div><input hidden>"
+                        "<p><span hidden='until-found'>Discounted </span>Delivery is free.</p>",
+                        encoding="utf-8")
+        policy = load_reference(path)
+        self.assertEqual("Parking is free.\n\nDelivery is free.", policy)
+        items = evaluate(policy, "Pickup is free. Repairs are free. Delivery is free.")["claims"]
+        self.assertEqual([("unsupported", None), ("unsupported", None), ("supported", "Delivery is free.")],
+                         [(c["verdict"], c["evidence"]) for c in items])
+
     def test_empty_and_unicode_tables(self):
         path = self.folder / "rules.csv"
         path.write_text("Plan,Fee,Notes\nGold,0,\nCafé,,Crédit", encoding="utf-8-sig")

@@ -32,32 +32,36 @@ _TOKENS = re.compile(
     r"\b(?:at\s+least|up\s+to|at\s+most|more\s+than|less\s+than)\b|\bnon-(?=\w)|"
     + _NUMBER + r"|[^\W\d_]+(?:'[^\W\d_]+)*|[^\w\s.,!?:()\x22“”]"
 )
-_BOUNDARY = re.compile(r"""[.!?]+["'”’)\]]*(?=\s|$)|\r?\n[ \t]*\r?\n""")
+_BOUNDARY = re.compile(r"""[.!?]+["'”’)\]]*(?=\s|$)""")
 _BOUNDS = _QUALIFIERS - {"only", "if", "unless"}
 _MODALS = set("can could may might must shall should will would".split())
 _MARKERS = _QUALIFIERS | _NEGATIONS | _MODALS
-# A dropped modifier in a requirement, eligibility statement or scoped benefit
-# can broaden it. Require all content words for these common policy forms.
-_RESTRICTED = set("for require requires required eligible eligibility allowed permitted".split())
+_ORDER_SENSITIVE = {"from", "to", "by", "into", "onto", "toward", "towards", "via", "between", "|"}
 _CLAUSE_LINKS = {"if", "unless", "when", "provided", "except", "and", "or", "but", ";"}
 _FEE_WORDS = set("pay pays fee fees cost costs price charge charges".split())
 _DURATION_WORDS = set("takes take lasts last holds held period duration".split())
 Token = str | Decimal
 
 
-def _statements(text: str) -> list[str]:
+def _statements(text: str, *, preserve_rows: bool = False) -> list[str]:
     if not isinstance(text, str):
         raise ValueError("Expected plain text.")
     statements = []
-    start = 0
-    for end in _BOUNDARY.finditer(text):
-        part = text[start:end.end()].strip()
-        if re.search(r"\w", part):
-            statements.append(part)
-        start = end.end()
-    tail = text[start:].strip()
-    if re.search(r"\w", tail):
-        statements.append(tail)
+    for paragraph in re.split(r"\r?\n[ \t]*\r?\n", text):
+        if preserve_rows and "|" in paragraph and ":" in paragraph:
+            # The reader separates labeled rows with blank lines. A sentence
+            # inside a field still depends on the other fields in that row.
+            statements.append(paragraph.strip())
+            continue
+        start = 0
+        for end in _BOUNDARY.finditer(paragraph):
+            part = paragraph[start:end.end()].strip()
+            if re.search(r"\w", part):
+                statements.append(part)
+            start = end.end()
+        tail = paragraph[start:].strip()
+        if re.search(r"\w", tail):
+            statements.append(tail)
     if not statements:
         raise ValueError("Expected at least one statement.")
     return statements
@@ -70,6 +74,7 @@ class Statement:
     words: set[str]
     markers: tuple[str, ...]
     quantities: tuple[tuple[Decimal, str, str], ...]
+    inherited_scope: bool = False
 
     @classmethod
     def parse(cls, text: str):
@@ -107,27 +112,37 @@ class Statement:
         return any(t in _CLAUSE_LINKS for t in self.tokens)
 
     def supports(self, claim):
-        if self.has_clauses() or claim.has_clauses():
-            # Moving words between clauses can swap obligations or reverse an implication.
+        if (self.has_clauses() or claim.has_clauses()
+                or _ORDER_SENSITIVE.intersection(self.tokens)
+                or _ORDER_SENSITIVE.intersection(claim.tokens)):
             return self.tokens == claim.tokens
-        if (self.markers or _RESTRICTED.intersection(self.tokens)) and self.words != claim.words:
+        if self.words != claim.words or self.quantities != claim.quantities or self.markers != claim.markers:
             return False
-        # A direct exchange across the same predicate changes who acts on whom.
-        # Try each shared word as the predicate between two exchanged phrases.
-        shared = self.words & claim.words
-        source = [t for t in self.tokens if t in shared]
-        target = [t for t in claim.tokens if t in shared]
-        if source != target and any(
+        if not (claim.words or claim.quantities):
+            return False
+        source = [t for t in self.tokens if t in self.words]
+        target = [t for t in claim.tokens if t in claim.words]
+        # Keep repeated content words as well as modifiers. The general rule
+        # still allows harmless reordering such as a fronted location.
+        if sorted(source) != sorted(target):
+            return False
+        return source == target or not any(
             target == source[i + 1:] + [source[i]] + source[:i]
             for i in range(1, len(source) - 1)
-        ):
-            return False
-        return (
-            bool(claim.words or claim.quantities)
-            and claim.words <= self.words
-            and self.quantities == claim.quantities
-            and self.markers == claim.markers
         )
+
+
+def _free_versus_fee(free: Statement, priced: Statement) -> bool:
+    """Recognize 'X is free' versus 'X costs N units' for the same subject."""
+    if free.tokens[-2:] not in {("is", "free"), ("are", "free")}:
+        return False
+    subject = free.tokens[:-2]
+    if not subject or priced.tokens[:-3] != subject or priced.tokens[-3] not in {"cost", "costs"}:
+        return False
+    amount, unit = priced.tokens[-2:]
+    if amount in _CURRENCY:
+        unit, amount = amount, unit
+    return isinstance(amount, Decimal) and amount > 0 and unit in _CURRENCY | _MONEY
 
 
 def _numeric_difference(policy: Statement, claim: Statement) -> str | None:
@@ -178,17 +193,23 @@ def _reverses_negation(negative: Statement, positive: Statement) -> bool:
 def _evaluate_claim(policy: list[Statement], claim: Statement) -> dict:
     evidence = None
     contradiction = None
+    saw_support = saw_contradiction = False
     for sentence in policy:
         if sentence.supports(claim):
-            if evidence is None:
+            saw_support = True
+            if evidence is None and not sentence.inherited_scope:
                 evidence = sentence.text
-        elif contradiction is None and not (sentence.has_clauses() or claim.has_clauses()):
+        elif not (sentence.has_clauses() or claim.has_clauses()):
             reason = _numeric_difference(sentence, claim)
             if not reason and (_reverses_negation(sentence, claim) or _reverses_negation(claim, sentence)):
                 reason = "Explicit negation reverses the same policy wording."
+            if not reason and (_free_versus_fee(sentence, claim) or _free_versus_fee(claim, sentence)):
+                reason = "The same service is described as free and as carrying a positive fee."
             if reason:
-                contradiction = (sentence.text, reason)
-        if evidence is not None and contradiction is not None:
+                saw_contradiction = True
+                if contradiction is None and not sentence.inherited_scope:
+                    contradiction = (sentence.text, reason)
+        if saw_support and saw_contradiction:
             return dict(claim=claim.text, verdict="unsupported", evidence=None,
                         reason="The policy contains both support and an explicit contradiction.")
     if evidence is not None:
@@ -197,13 +218,26 @@ def _evaluate_claim(policy: list[Statement], claim: Statement) -> dict:
     if contradiction is not None:
         quote, reason = contradiction
         return dict(claim=claim.text, verdict="contradicted", evidence=quote, reason=reason)
+    if saw_support or saw_contradiction:
+        return dict(claim=claim.text, verdict="unsupported", evidence=None,
+                    reason="The matching wording depends on a preceding restriction.")
     return dict(claim=claim.text, verdict="unsupported", evidence=None,
                 reason="No single policy sentence supports or explicitly contradicts the claim.")
 
 
 def evaluate(reference: str, answer: str) -> dict:
     """Return claim-level verdicts and verbatim evidence for recognized claims."""
-    policy = [Statement.parse(sentence) for sentence in _statements(reference)]
+    policy = []
+    restricted = False
+    for sentence in _statements(reference, preserve_rows=True):
+        statement = Statement.parse(sentence)
+        statement.inherited_scope = restricted
+        policy.append(statement)
+        # Extraction can place a paragraph break after every heading or list
+        # item. A blank line alone cannot reliably end a restriction.
+        if ("following" in statement.words and statement.words & {"only", "limited", "restricted", "exclusively"}
+                or statement.text.lower().endswith(" only:")):
+            restricted = True
     claims = [_evaluate_claim(policy, Statement.parse(sentence)) for sentence in _statements(answer)]
     supported = sum(item["verdict"] == "supported" for item in claims)
     overall = "partially_grounded"

@@ -46,7 +46,7 @@ print(report["claims"][0]["verdict"])  # contradicted
 | PDF (`.pdf`) | Selectable text, in page order. Scanned pages need OCR before import. In a mixed PDF, only pages with extractable text contribute evidence. Export password-protected PDFs as unlocked copies. |
 | Word (`.docx`) | Body paragraphs and table rows, in document order. |
 | CSV (`.csv`) or Excel (`.xlsx`) | For multi-column data, use a header row. Labels are paired with values by column position on each following row. Empty cells keep their positions. A single policy column is read as prose. CSV uses UTF-8 and comma delimiters. Excel reads visible worksheets and saved formula results. |
-| Website URL | Text from a static HTML page, including headings and paragraphs. HTTP(S) links to supported document types also work. The reader skips scripts, styles, the document head, and marked navigation regions. |
+| Website URL | Text from a static HTML page, including headings and paragraphs. HTTP(S) links to supported document types also work. The reader skips scripts, styles, the document head, marked navigation regions, and elements with the HTML `hidden` attribute. |
 
 For PDF, Word, and Excel, install the optional document readers once. CSV and website text use the standard library.
 
@@ -76,13 +76,15 @@ Use modern Office files, or export legacy `.doc` and `.xls` files first. Each in
 
 ## How verdicts work
 
-The checker splits both inputs at sentence endings and paragraph breaks. It compares each answer sentence with individual policy sentences, keeping the original text for quotations.
+The checker treats each answer sentence as a claim. It compares that claim with individual policy statements and keeps a labeled table row together so each value stays with its eligibility conditions.
 
 | Verdict | Decision |
 | --- | --- |
-| `supported` | A policy sentence contains the claim's lowercased content words after stopword removal. Numeric values, units, negation, and recognized qualifiers must agree. Common eligibility and obligation statements require the full set of content words. Recognized compound and conditional clauses require matching token order. |
-| `contradicted` | Otherwise matching wording reverses a recognized negation or changes a single fixed fee, duration, or explicit `within` deadline in the same unit. |
-| `unsupported` | The rules find insufficient evidence, or the policy provides both recognized support and contradiction. The reason identifies a recognized conflict. |
+| `supported` | The claim and policy statement have the same lowercased content words after stopword removal, including repetitions. Numbers, units, negation, and recognized qualifiers must agree. Directional wording such as "from savings to checking," labeled table rows, and recognized compound or conditional clauses also require matching token order. |
+| `contradicted` | Otherwise matching wording reverses a recognized negation or changes a single fixed fee, duration, or explicit `within` deadline in the same unit. A statement that a service is free also contradicts a positive fixed price for that same subject. |
+| `unsupported` | Evidence is insufficient, a matching sentence depends on a preceding restriction, or the checker finds conflicting statements. If the policy says both "Pickup is free" and "Pickup costs 10 credits," it returns `unsupported` with null evidence and explains the conflict. |
+
+**Deadlines use strict fidelity to the stated policy.** If a policy promises processing within 7 days and the answer says within 14 days, GroundCheck reports `contradicted` because the stated deadline changed. Meeting the 7-day promise would logically satisfy the 14-day bound. The verdict flags the changed wording even in that case.
 
 Results preserve answer order. Support and contradiction quote the first qualifying sentence for that verdict. Unsupported claims have `null` evidence. The overall result is `grounded` when all claims are supported, `partially_grounded` when some are supported, and `not_established` when none are supported. Completed evaluations exit 0. Invalid inputs exit 2 with an error on stderr.
 
@@ -94,10 +96,12 @@ python -m unittest discover -s tests -v
 
 The suite exercises all [three examples](examples/), both CLI input modes, evidence selection, and invalid inputs. The document tests generate local files and serve a page on loopback. Install the optional readers to run all binary-format checks.
 
+An independent set of 24 targeted adversarial cases is recorded separately in the [QA results](docs/acceptance.md#targeted-adversarial-qa).
+
 ## Known limitations
 
-- A dropped modifier can broaden a claim. "Damaged parcels qualify" can incorrectly support "Parcels qualify." Some changes in who performs an action can also slip through.
-- Document readers supply extracted text. PDF layout, spreadsheet column headings, and membership restrictions in preceding paragraphs can affect meaning. Use a single column of complete policy sentences when exact wording matters. Column labels preserve structure but the checker does not interpret a table as a set of eligibility rules. Evidence comes from one sentence. A condition in a heading or preceding sentence can be missed. A sentence containing two promises gets one verdict.
-- Valid paraphrases, unit conversions, and indirectly expressed conflicts can escape the rules. Facts omitted from the answer are outside the checker's scope.
+- **False negatives.** Requiring every content word protects restrictions such as "damaged parcels." It also rejects some valid weakenings, including "very unlikely" restated as "unlikely." Moving a directional phrase can likewise prevent support.
+- **Approximate eligibility scope.** After a recognized lead-in such as "The following benefits apply only to Gold members," a later "Pickup is free" cannot establish an unconditional benefit on its own. The restriction continues to the end of the input. It can suppress a valid claim in a later section, and an implicit heading can still be missed.
+- **Evidence boundaries.** One answer sentence gets one verdict. PDF reading order and table layout can affect the extracted statement. A single column of complete policy sentences works best for spreadsheets. The rules can miss paraphrases, unit conversions, role changes, and indirectly expressed conflicts. They do not check for omitted facts.
 
-**What I would improve next.** I would make the checker abstain when a claim drops a modifier that narrows eligibility, starting with the damaged-parcels example above.
+**What I would improve next.** I would retain section boundaries during extraction so the checker can tell where an eligibility restriction ends.
